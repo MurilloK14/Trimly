@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/logo.png" alt="Trimly Logo" width="280" />
+  <img src="public/icon-512.png" alt="Trimly Symbol" width="120" height="120" />
 
   # Trimly — Barbershop Management & Scheduling SaaS
 
