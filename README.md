@@ -1,4 +1,24 @@
-# Trimly — Plataforma de Gestão e Agendamento para Barbearias
+<div align="center">
+  <img src="public/logo.png" alt="Trimly Logo" width="280" />
+
+  # Trimly — Plataforma de Gestão e Agendamento para Barbearias
+
+  [![Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://trimly-lyart.vercel.app)
+  [![Next.js](https://img.shields.io/badge/Next.js-14-black?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
+  [![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+  [![Supabase](https://img.shields.io/badge/Supabase-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com/)
+  [![Stripe](https://img.shields.io/badge/Stripe-635BFF?style=for-the-badge&logo=stripe&logoColor=white)](https://stripe.com/)
+
+  <p align="center">
+    <strong>SaaS moderno e intuitivo para automatizar agendamentos, clientes e assinaturas recorrentes de barbearias.</strong>
+  </p>
+
+  <p align="center">
+    <a href="https://trimly-lyart.vercel.app" target="_blank"><strong>🌐 Acessar Demonstração Online »</strong></a>
+  </p>
+</div>
+
+---
 
 Sistema SaaS completo para barbearias desenvolvido em **Next.js**, **TypeScript**, **Supabase** (PostgreSQL + Auth), **Drizzle ORM** e **Stripe**.
 
