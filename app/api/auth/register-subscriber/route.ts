@@ -129,30 +129,56 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 5. Criar conta no Supabase Auth
+    // 5. Criar conta no Supabase Auth (ou atualizar senha se já autenticado via link de recuperação)
     const supabase = await createClient()
+    const { data: { user: sessionUser } } = await supabase.auth.getUser()
 
-    // Tenta criar o usuário com senha
-    const { data: authData, error: signUpError } = await supabase.auth.signUp({
-      email: customerEmail,
-      password: senha,
-    })
+    let userId: string | undefined
 
-    let userId = authData?.user?.id as string | undefined
-
-    // Se o usuário já existia no Auth (ex: tentativa anterior), busca o ID
-    if (signUpError || !userId) {
-      const [userInDb] = await pgClient`SELECT id FROM auth.users WHERE email = ${customerEmail}`
-      if (!userInDb || !userInDb.id) {
+    if (sessionUser && sessionUser.email?.toLowerCase().trim() === customerEmail) {
+      const { error: updateErr } = await supabase.auth.updateUser({ password: senha })
+      if (updateErr) {
         return NextResponse.json(
-          { error: signUpError?.message || 'Erro ao registrar credenciais no sistema.' },
+          { error: updateErr.message || 'Não foi possível definir sua senha. Tente uma senha diferente.' },
           { status: 400 }
         )
       }
-      userId = userInDb.id as string
+      userId = sessionUser.id
+    } else {
+      const { data: authData, error: signUpError } = await supabase.auth.signUp({
+        email: customerEmail,
+        password: senha,
+      })
 
-      // Atualiza a senha no Supabase Auth para a senha nova escolhida agora
-      await supabase.auth.signInWithPassword({ email: customerEmail, password: senha }).catch(() => null)
+      const isDuplicateObfuscated = Boolean(
+        authData?.user &&
+          Array.isArray(authData.user.identities) &&
+          authData.user.identities.length === 0
+      )
+
+      if (!signUpError && authData?.user?.id && !isDuplicateObfuscated) {
+        userId = authData.user.id
+      } else {
+        // Usuário já existe em auth.users: valida se a senha informada corresponde à conta existente
+        const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
+          email: customerEmail,
+          password: senha,
+        })
+
+        if (signInError || !signInData?.user?.id) {
+          return NextResponse.json(
+            {
+              error:
+                'Este e-mail já possui cadastro com outra senha. Use sua senha atual no login ou clique em "Esqueceu a senha?" para criar uma nova.',
+              needsPasswordReset: true,
+              email: customerEmail,
+            },
+            { status: 400 }
+          )
+        }
+
+        userId = signInData.user.id
+      }
     }
 
     if (!userId) {

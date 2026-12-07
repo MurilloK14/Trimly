@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import Link from "next/link"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
@@ -17,8 +17,10 @@ import {
   Star,
   ArrowRight,
   Loader2,
+  AlertTriangle,
 } from "lucide-react"
 import { createCheckoutSession } from "@/lib/actions/stripe/checkout"
+import { getSubscriptionMessage } from "@/lib/stripe/access"
 import { toast } from "sonner"
 
 const FEATURES = [
@@ -44,6 +46,16 @@ const BENEFITS = [
 export default function AssinarPage() {
   const router = useRouter()
   const [isLoading, setIsLoading] = useState(false)
+  const [subscriptionNotice, setSubscriptionNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const motivo = new URLSearchParams(window.location.search).get('motivo')
+    if (motivo) {
+      const status = motivo === 'sem_assinatura' ? null : motivo
+      setSubscriptionNotice(getSubscriptionMessage(status))
+    }
+  }, [])
 
   const handleCheckout = async () => {
     setIsLoading(true)
@@ -92,7 +104,21 @@ export default function AssinarPage() {
         </div>
       </header>
 
-      <main className="flex-1 flex items-start justify-center p-6 pt-10 pb-16">
+      <main className="flex-1 flex flex-col items-center justify-start p-6 pt-10 pb-16">
+        {subscriptionNotice && (
+          <div
+            role="alert"
+            className="w-full max-w-5xl mb-8 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 flex items-start gap-3"
+          >
+            <AlertTriangle className="size-5 text-amber-400 shrink-0 mt-0.5" />
+            <div className="text-sm">
+              <p className="font-semibold text-foreground">Assinatura necessária para acessar o painel</p>
+              <p className="text-muted-foreground mt-0.5">
+                {subscriptionNotice} Assine ou renove seu plano abaixo para liberar o acesso.
+              </p>
+            </div>
+          </div>
+        )}
         <div className="w-full max-w-5xl grid lg:grid-cols-2 gap-14">
 
           {/* ─── Coluna esquerda: Benefícios ─────────────────────────────── */}

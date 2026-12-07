@@ -80,6 +80,7 @@ export async function middleware(request: NextRequest) {
     if (!hasActiveAccess(status)) {
       const url = request.nextUrl.clone()
       url.pathname = '/assinar'
+      url.searchParams.set('motivo', status ?? 'sem_assinatura')
       return NextResponse.redirect(url)
     }
   }

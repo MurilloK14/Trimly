@@ -26,6 +26,9 @@ import {
 import { toast } from "sonner"
 import { compressAndValidateImage } from "@/lib/utils/image-compression"
 
+const PENDING_SESSION_KEY = "trimly_pending_checkout_session"
+const CADASTRO_DRAFT_KEY = "trimly_cadastro_draft"
+
 interface FormData {
   senha: string
   confirmarSenha: string
@@ -38,12 +41,15 @@ interface FormData {
 function CadastroContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const sessionId = searchParams.get("session_id")
+  const urlSessionId = searchParams.get("session_id")
+  const [resolvedSessionId, setResolvedSessionId] = useState<string | null>(urlSessionId)
 
   const [isVerifying, setIsVerifying] = useState(true)
   const [sessionError, setSessionError] = useState<string | null>(null)
   const [alreadyCompleted, setAlreadyCompleted] = useState(false)
   const [customerEmail, setCustomerEmail] = useState<string>("")
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [needsPasswordReset, setNeedsPasswordReset] = useState(false)
 
   const [isLoading, setIsLoading] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
@@ -63,18 +69,55 @@ function CadastroContent() {
   const [errors, setErrors] = useState<Partial<FormData>>({})
 
   useEffect(() => {
-    if (!sessionId) {
+    let activeSessionId = urlSessionId
+
+    if (typeof window !== "undefined") {
+      if (activeSessionId) {
+        localStorage.setItem(PENDING_SESSION_KEY, activeSessionId)
+      } else {
+        const saved = localStorage.getItem(PENDING_SESSION_KEY)
+        if (saved) {
+          activeSessionId = saved
+          router.replace(`/cadastro?session_id=${encodeURIComponent(saved)}`)
+        }
+      }
+
+      try {
+        const rawDraft = sessionStorage.getItem(CADASTRO_DRAFT_KEY)
+        if (rawDraft) {
+          const draft = JSON.parse(rawDraft)
+          setFormData((prev) => ({
+            ...prev,
+            nomeBarbeiro: prev.nomeBarbeiro || draft.nomeBarbeiro || "",
+            nomeBarbearia: prev.nomeBarbearia || draft.nomeBarbearia || "",
+          }))
+        }
+      } catch {
+        // Ignora rascunho corrompido
+      }
+    }
+
+    setResolvedSessionId(activeSessionId)
+
+    if (!activeSessionId) {
       setIsVerifying(false)
       setSessionError("Para criar sua conta, é necessário assinar o plano primeiro.")
       return
     }
 
-    fetch(`/api/stripe/session-info?session_id=${encodeURIComponent(sessionId)}`)
+    fetch(`/api/stripe/session-info?session_id=${encodeURIComponent(activeSessionId)}`)
       .then((res) => res.json())
       .then((data) => {
         if (!data.valid) {
+          if (typeof window !== "undefined") {
+            localStorage.removeItem(PENDING_SESSION_KEY)
+          }
           setSessionError(data.error || "Sessão de pagamento não confirmada no Stripe.")
         } else if (data.alreadyCompleted) {
+          if (typeof window !== "undefined") {
+            localStorage.removeItem(PENDING_SESSION_KEY)
+            sessionStorage.removeItem(CADASTRO_DRAFT_KEY)
+          }
           setAlreadyCompleted(true)
         } else {
           setCustomerEmail(data.email || "")
@@ -92,14 +135,28 @@ function CadastroContent() {
       .finally(() => {
         setIsVerifying(false)
       })
-  }, [sessionId])
+  }, [urlSessionId, router])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target
-    setFormData((prev) => ({ ...prev, [name]: value }))
+    setFormData((prev) => {
+      const next = { ...prev, [name]: value }
+      if (typeof window !== "undefined" && (name === "nomeBarbeiro" || name === "nomeBarbearia")) {
+        try {
+          sessionStorage.setItem(
+            CADASTRO_DRAFT_KEY,
+            JSON.stringify({ nomeBarbeiro: next.nomeBarbeiro, nomeBarbearia: next.nomeBarbearia })
+          )
+        } catch {
+          // Ignora erro de storage
+        }
+      }
+      return next
+    })
     if (errors[name as keyof FormData]) {
       setErrors((prev) => ({ ...prev, [name]: undefined }))
     }
+    if (submitError) setSubmitError(null)
   }
 
   const handleImageUpload = async (
@@ -151,19 +208,21 @@ function CadastroContent() {
     e.preventDefault()
 
     if (!validateForm()) return
-    if (!sessionId) {
+    if (!resolvedSessionId) {
       toast.error("Identificador de pagamento não encontrado.")
       return
     }
 
     setIsLoading(true)
+    setSubmitError(null)
+    setNeedsPasswordReset(false)
 
     try {
       const res = await fetch("/api/auth/register-subscriber", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sessionId,
+          sessionId: resolvedSessionId,
           senha: formData.senha,
           nomeBarbeiro: formData.nomeBarbeiro,
           nomeBarbearia: formData.nomeBarbearia,
@@ -175,18 +234,31 @@ function CadastroContent() {
       const data = await res.json()
 
       if (!res.ok || !data.success) {
-        toast.error(data.error || "Erro ao criar conta.")
+        const errMsg = data.error || "Erro ao criar conta."
+        setSubmitError(errMsg)
+        setNeedsPasswordReset(Boolean(data.needsPasswordReset))
+        toast.error(errMsg)
         if (data.redirect) {
+          if (typeof window !== "undefined") {
+            localStorage.removeItem(PENDING_SESSION_KEY)
+            sessionStorage.removeItem(CADASTRO_DRAFT_KEY)
+          }
           setTimeout(() => router.push(data.redirect), 1500)
         }
         setIsLoading(false)
         return
       }
 
+      if (typeof window !== "undefined") {
+        localStorage.removeItem(PENDING_SESSION_KEY)
+        sessionStorage.removeItem(CADASTRO_DRAFT_KEY)
+      }
       toast.success("Conta criada com sucesso! Faça login para entrar no painel.")
       router.push(data.redirect || "/login?registered=true")
     } catch {
-      toast.error("Erro de conexão ao salvar sua conta.")
+      const msg = "Erro de conexão ao salvar sua conta."
+      setSubmitError(msg)
+      toast.error(msg)
       setIsLoading(false)
     }
   }
@@ -270,9 +342,12 @@ function CadastroContent() {
                 <ArrowRight className="size-4" />
               </Link>
             </Button>
-            <div>
-              <Link href="/login" className="text-sm text-muted-foreground hover:text-foreground">
+            <div className="space-y-2">
+              <Link href="/login" className="block text-sm text-muted-foreground hover:text-foreground">
                 Já é assinante? Faça login
+              </Link>
+              <Link href="/esqueci-senha" className="block text-sm text-primary hover:underline">
+                Já pagou e saiu antes de criar a senha? Recuperar acesso
               </Link>
             </div>
           </div>
@@ -520,6 +595,23 @@ function CadastroContent() {
                 />
               </div>
             </div>
+
+            {submitError && (
+              <div
+                role="alert"
+                className="p-4 rounded-xl bg-destructive/10 border border-destructive/30 text-destructive text-sm space-y-2"
+              >
+                <p>{submitError}</p>
+                {needsPasswordReset && (
+                  <Link
+                    href={`/esqueci-senha${customerEmail ? `?email=${encodeURIComponent(customerEmail)}` : ""}`}
+                    className="inline-block font-semibold underline hover:opacity-80"
+                  >
+                    Redefinir ou criar nova senha por e-mail →
+                  </Link>
+                )}
+              </div>
+            )}
 
             {/* Botão de Conclusão */}
             <Button
