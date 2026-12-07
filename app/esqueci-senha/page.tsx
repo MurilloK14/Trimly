@@ -127,15 +127,17 @@ export default function EsqueciSenhaPage() {
           </form>
         )}
 
-        <div className="pt-2 text-center">
-          <Link
-            href="/login"
-            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
-          >
-            <ArrowLeft className="size-4" />
-            Voltar para o login
-          </Link>
-        </div>
+        {!sentMessage && (
+          <div className="pt-2 text-center">
+            <Link
+              href="/login"
+              className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <ArrowLeft className="size-4" />
+              Voltar para o login
+            </Link>
+          </div>
+        )}
       </div>
     </div>
   )
