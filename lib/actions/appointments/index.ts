@@ -8,9 +8,8 @@ import {
   services,
   appointments,
 } from '@/lib/db/schema'
-import { and, eq, gte, lte, ne } from 'drizzle-orm'
-import { format } from 'date-fns'
-import { toTimezoneDate } from '@/lib/booking/availability'
+import { and, eq, gt, gte, lt, lte, ne, sql } from 'drizzle-orm'
+import { formatInSaoPaulo, toTimezoneDate } from '@/lib/booking/availability'
 import type { ActionResult } from '@/lib/booking/types'
 
 export interface AdminAppointment {
@@ -66,7 +65,7 @@ export async function getAdminAppointments(dateStr: string): Promise<ActionResul
       barberName: r.barber?.name || 'Barbeiro',
       startsAt: r.startsAt.toISOString(),
       endsAt: r.endsAt.toISOString(),
-      time: format(r.startsAt, 'HH:mm'),
+      time: formatInSaoPaulo(r.startsAt, 'HH:mm'),
       duration: r.service?.durationMinutes || 30,
       status: r.status as 'pending' | 'confirmed' | 'completed' | 'cancelled',
       avatar: r.barber?.name || 'default',
@@ -192,17 +191,43 @@ export async function createAdminAppointment(input: {
     const startsAt = toTimezoneDate(input.date, input.time)
     const endsAt = new Date(startsAt.getTime() + service.durationMinutes * 60_000)
 
-    await db.insert(appointments).values({
-      barbershopId: shop.id,
-      barberId: input.barberId,
-      serviceId: input.serviceId,
-      clientName: input.clientName,
-      clientPhone: input.clientPhone,
-      startsAt,
-      endsAt,
-      status: 'confirmed',
-      priceCharged: service.price,
+    const conflict = await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`${input.barberId}:${input.date}`}))`,
+      )
+
+      const existing = await tx.query.appointments.findFirst({
+        where: and(
+          eq(appointments.barberId, input.barberId),
+          ne(appointments.status, 'cancelled'),
+          lt(appointments.startsAt, endsAt),
+          gt(appointments.endsAt, startsAt),
+        ),
+        columns: { id: true },
+      })
+
+      if (existing) {
+        return true
+      }
+
+      await tx.insert(appointments).values({
+        barbershopId: shop.id,
+        barberId: input.barberId,
+        serviceId: input.serviceId,
+        clientName: input.clientName,
+        clientPhone: input.clientPhone,
+        startsAt,
+        endsAt,
+        status: 'confirmed',
+        priceCharged: service.price,
+      })
+
+      return false
     })
+
+    if (conflict) {
+      return { success: false, error: 'Já existe um agendamento para este profissional neste horário' }
+    }
 
     return { success: true, data: undefined }
   } catch (err) {
@@ -242,7 +267,7 @@ export async function getAppointmentsDatesWithActivity(
     })
 
     // Retorna as datas formatadas YYYY-MM-DD
-    const dates = Array.from(new Set(rows.map(r => format(r.startsAt, 'yyyy-MM-dd'))))
+    const dates = Array.from(new Set(rows.map(r => formatInSaoPaulo(r.startsAt, 'yyyy-MM-dd'))))
 
     return { success: true, data: dates }
   } catch (err) {
@@ -287,8 +312,8 @@ export async function getAllAdminAppointments(
       barberName: r.barber?.name || 'Barbeiro',
       startsAt: r.startsAt.toISOString(),
       endsAt: r.endsAt.toISOString(),
-      dateFormatted: format(r.startsAt, 'dd/MM/yyyy'),
-      time: format(r.startsAt, 'HH:mm'),
+      dateFormatted: formatInSaoPaulo(r.startsAt, 'dd/MM/yyyy'),
+      time: formatInSaoPaulo(r.startsAt, 'HH:mm'),
       duration: r.service?.durationMinutes || 30,
       status: r.status as 'pending' | 'confirmed' | 'completed' | 'cancelled',
       avatar: r.barber?.name || 'default',
@@ -340,10 +365,10 @@ export async function getRecentNotifications(): Promise<ActionResult<Notificatio
       clientName: r.clientName,
       serviceName: r.service?.name || 'Serviço',
       barberName: r.barber?.name || 'Barbeiro',
-      dateFormatted: format(r.startsAt, 'dd/MM'),
-      time: format(r.startsAt, 'HH:mm'),
+      dateFormatted: formatInSaoPaulo(r.startsAt, 'dd/MM'),
+      time: formatInSaoPaulo(r.startsAt, 'HH:mm'),
       status: r.status as any,
-      createdAtFormatted: format(r.createdAt, 'dd/MM - HH:mm'),
+      createdAtFormatted: formatInSaoPaulo(r.createdAt, 'dd/MM - HH:mm'),
     }))
 
     return { success: true, data }

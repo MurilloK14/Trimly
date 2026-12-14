@@ -6,6 +6,7 @@ import { barbershops, appointments } from '@/lib/db/schema'
 import { and, eq, gte, lte, ne } from 'drizzle-orm'
 import { format, startOfMonth, endOfMonth, subMonths, startOfYear } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
+import { getDayOfWeekInSaoPaulo } from '@/lib/booking/availability'
 import type { ActionResult } from '@/lib/booking/types'
 
 export interface ReportsData {
@@ -93,7 +94,7 @@ export async function getReportsData(period: 'week' | 'month' | 'quarter' | 'yea
     const weeklyMap = new Map<string, number>()
     weekDays.forEach(d => weeklyMap.set(d, 0))
     rows.forEach(r => {
-      const day = weekDays[r.startsAt.getDay()]
+      const day = weekDays[getDayOfWeekInSaoPaulo(r.startsAt)]
       weeklyMap.set(day, (weeklyMap.get(day) || 0) + 1)
     })
     const weeklyAppointments = weekDays.map(day => ({ day, value: weeklyMap.get(day) || 0 }))

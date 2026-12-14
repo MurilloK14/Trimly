@@ -9,7 +9,7 @@ import {
   appointments,
 } from '@/lib/db/schema'
 import { and, eq, gte, lte, ne } from 'drizzle-orm'
-import { format } from 'date-fns'
+import { formatInSaoPaulo, getDayOfWeekInSaoPaulo } from '@/lib/booking/availability'
 
 export interface DashboardData {
   barbershop: {
@@ -61,7 +61,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
     }
 
     const now = new Date()
-    const todayStr = format(now, 'yyyy-MM-dd')
+    const todayStr = formatInSaoPaulo(now, 'yyyy-MM-dd')
     const startOfDay = new Date(`${todayStr}T00:00:00-03:00`)
     const endOfDay = new Date(`${todayStr}T23:59:59-03:00`)
 
@@ -124,11 +124,11 @@ export async function getDashboardData(): Promise<DashboardData | null> {
     // Preenche os últimos 7 dias com 0 para garantir que todos apareçam no gráfico
     for (let i = 0; i < 7; i++) {
       const d = new Date(sevenDaysAgo.getTime() + i * 24 * 60 * 60 * 1000)
-      revenueMap.set(daysOfWeek[d.getDay()], 0)
+      revenueMap.set(daysOfWeek[getDayOfWeekInSaoPaulo(d)], 0)
     }
 
     weekAppointments.forEach(a => {
-      const dayName = daysOfWeek[a.startsAt.getDay()]
+      const dayName = daysOfWeek[getDayOfWeekInSaoPaulo(a.startsAt)]
       if (revenueMap.has(dayName)) {
         revenueMap.set(dayName, revenueMap.get(dayName)! + (a.priceCharged / 100))
       }
@@ -158,7 +158,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
         id: a.id,
         client: a.clientName,
         service: a.service?.name || 'Corte',
-        time: format(a.startsAt, 'HH:mm'),
+        time: formatInSaoPaulo(a.startsAt, 'HH:mm'),
         avatar: a.barber?.name || 'barber',
       }))
 
@@ -176,7 +176,7 @@ export async function getDashboardData(): Promise<DashboardData | null> {
       id: a.id,
       client: a.clientName,
       service: a.service?.name || 'Serviço',
-      time: format(a.startsAt, 'dd/MM HH:mm'),
+      time: formatInSaoPaulo(a.startsAt, 'dd/MM HH:mm'),
       status: a.status as 'pending' | 'confirmed' | 'cancelled',
       value: a.priceCharged / 100,
     }))

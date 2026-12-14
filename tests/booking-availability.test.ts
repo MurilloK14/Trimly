@@ -4,6 +4,8 @@ import {
   timeToMinutes,
   minutesToTime,
   toTimezoneDate,
+  formatInSaoPaulo,
+  getDayOfWeekInSaoPaulo,
   rangesOverlap,
   generateCandidateSlots,
   filterAvailableSlots,
@@ -78,4 +80,15 @@ test('filterAvailableSlots remove horários com bloqueios ou agendamentos existe
 
   const available = filterAvailableSlots(candidates, '2026-12-07', 30, blocked, appointments)
   assert.deepEqual(available, ['09:00', '10:00'])
+})
+
+test('formatInSaoPaulo e getDayOfWeekInSaoPaulo formatam corretamente independente do fuso do servidor', () => {
+  // 2026-12-08 01:30 UTC == 2026-12-07 22:30 America/Sao_Paulo (segunda-feira = 1)
+  const lateNightBr = new Date('2026-12-08T01:30:00.000Z')
+  assert.equal(formatInSaoPaulo(lateNightBr, 'yyyy-MM-dd'), '2026-12-07')
+  assert.equal(formatInSaoPaulo(lateNightBr, 'dd/MM/yyyy'), '07/12/2026')
+  assert.equal(formatInSaoPaulo(lateNightBr, 'HH:mm'), '22:30')
+  assert.equal(formatInSaoPaulo(lateNightBr, 'dd/MM HH:mm'), '07/12 22:30')
+  assert.equal(formatInSaoPaulo(lateNightBr, 'dd/MM - HH:mm'), '07/12 - 22:30')
+  assert.equal(getDayOfWeekInSaoPaulo(lateNightBr), 1)
 })

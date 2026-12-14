@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { db } from '@/lib/db'
 import { barbershops, appointments, services } from '@/lib/db/schema'
 import { and, eq, ne } from 'drizzle-orm'
-import { format } from 'date-fns'
+import { formatInSaoPaulo } from '@/lib/booking/availability'
 import type { ActionResult } from '@/lib/booking/types'
 
 export interface ClientRecord {
@@ -66,7 +66,7 @@ export async function getClientsData(): Promise<ActionResult<ClientsData>> {
         // Guarda a visita mais recente
         if (r.startsAt > new Date(existing.lastVisitDate)) {
           existing.lastVisitDate = r.startsAt.toISOString()
-          existing.lastVisit = format(r.startsAt, 'dd/MM/yyyy')
+          existing.lastVisit = formatInSaoPaulo(r.startsAt, 'dd/MM/yyyy')
           // Atualiza e-mail se tiver
           if (r.clientEmail) existing.email = r.clientEmail
         }
@@ -77,7 +77,7 @@ export async function getClientsData(): Promise<ActionResult<ClientsData>> {
           email: r.clientEmail,
           visits: 1,
           totalSpent: r.priceCharged / 100,
-          lastVisit: format(r.startsAt, 'dd/MM/yyyy'),
+          lastVisit: formatInSaoPaulo(r.startsAt, 'dd/MM/yyyy'),
           lastVisitDate: r.startsAt.toISOString(),
           isVip: false,
         })

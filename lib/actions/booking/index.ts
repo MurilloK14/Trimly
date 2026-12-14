@@ -12,16 +12,17 @@ import {
   blockedSlots,
   appointments,
 } from '@/lib/db/schema'
-import { and, eq, gte, lt, inArray, ne } from 'drizzle-orm'
-import { format } from 'date-fns'
+import { and, eq, gte, gt, lt, inArray, ne, sql } from 'drizzle-orm'
 import {
   DEFAULT_DAY_SCHEDULE,
   filterAvailableSlots,
+  formatInSaoPaulo,
   generateCandidateSlots,
   toTimezoneDate,
   type DaySchedule,
   type TimeRange,
 } from '@/lib/booking/availability'
+import { hasActiveAccess } from '@/lib/stripe/access'
 import type {
   ActionResult,
   BookingBarber,
@@ -72,6 +73,13 @@ export async function getBookingData(
 
     if (!shop) {
       return { success: false, error: 'Barbearia não encontrada' }
+    }
+
+    if (!hasActiveAccess(shop.subscriptionStatus)) {
+      return {
+        success: false,
+        error: 'Agendamento online temporariamente indisponível para esta barbearia',
+      }
     }
 
     const shopServices = await db.query.services.findMany({
@@ -257,7 +265,7 @@ export async function getAvailableSlots(
     const candidates = generateCandidateSlots(schedule, service.durationMinutes)
 
     const now = new Date()
-    const isToday = format(now, 'yyyy-MM-dd') === date
+    const isToday = formatInSaoPaulo(now, 'yyyy-MM-dd') === date
 
     let available = filterAvailableSlots(
       candidates,
@@ -288,7 +296,13 @@ export async function createAppointment(
   try {
     const data = createAppointmentSchema.parse(input)
 
-    const [barber, service] = await Promise.all([
+    const [shop, barber, service] = await Promise.all([
+      db.query.barbershops.findFirst({
+        where: and(
+          eq(barbershops.id, data.barbershopId),
+          eq(barbershops.active, true),
+        ),
+      }),
       db.query.barbers.findFirst({
         where: and(
           eq(barbers.id, data.barberId),
@@ -304,6 +318,13 @@ export async function createAppointment(
         ),
       }),
     ])
+
+    if (!shop || !hasActiveAccess(shop.subscriptionStatus)) {
+      return {
+        success: false,
+        error: 'Agendamento online temporariamente indisponível para esta barbearia',
+      }
+    }
 
     if (!barber) {
       return { success: false, error: 'Profissional inválido para esta barbearia' }
@@ -340,21 +361,60 @@ export async function createAppointment(
       return { success: false, error: 'Horário não está mais disponível' }
     }
 
-    const [created] = await db
-      .insert(appointments)
-      .values({
-        barbershopId: data.barbershopId,
-        barberId: data.barberId,
-        serviceId: data.serviceId,
-        clientName: data.clientName,
-        clientPhone: data.clientPhone,
-        clientEmail: data.clientEmail || null,
-        startsAt,
-        endsAt,
-        status: 'confirmed',
-        priceCharged: service.price,
-      })
-      .returning()
+    const txResult = await db.transaction(async (tx) => {
+      // Lock transacional por barbeiro/dia para evitar race condition (double-booking)
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`${data.barberId}:${data.date}`}))`,
+      )
+
+      const [overlappingAppointment, overlappingBlock] = await Promise.all([
+        tx.query.appointments.findFirst({
+          where: and(
+            eq(appointments.barberId, data.barberId),
+            ne(appointments.status, 'cancelled'),
+            lt(appointments.startsAt, endsAt),
+            gt(appointments.endsAt, startsAt),
+          ),
+          columns: { id: true },
+        }),
+        tx.query.blockedSlots.findFirst({
+          where: and(
+            eq(blockedSlots.barberId, data.barberId),
+            lt(blockedSlots.startsAt, endsAt),
+            gt(blockedSlots.endsAt, startsAt),
+          ),
+          columns: { id: true },
+        }),
+      ])
+
+      if (overlappingAppointment || overlappingBlock) {
+        return { conflict: true as const }
+      }
+
+      const [created] = await tx
+        .insert(appointments)
+        .values({
+          barbershopId: data.barbershopId,
+          barberId: data.barberId,
+          serviceId: data.serviceId,
+          clientName: data.clientName,
+          clientPhone: data.clientPhone,
+          clientEmail: data.clientEmail || null,
+          startsAt,
+          endsAt,
+          status: 'confirmed',
+          priceCharged: service.price,
+        })
+        .returning()
+
+      return { conflict: false as const, created }
+    })
+
+    if (txResult.conflict) {
+      return { success: false, error: 'Horário não está mais disponível' }
+    }
+
+    const { created } = txResult
 
     return {
       success: true,

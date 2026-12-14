@@ -68,6 +68,29 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    const subscription = typeof session.subscription === 'object' && session.subscription !== null
+      ? session.subscription
+      : null
+    const subscriptionId = subscription?.id ?? (typeof session.subscription === 'string' ? session.subscription : null)
+    const customerId = typeof session.customer === 'string' ? session.customer : session.customer?.id
+    const priceId = subscription?.items?.data?.[0]?.price?.id ?? (process.env.STRIPE_PRICE_ID || '').trim()
+
+    // Proteção contra reuso da mesma assinatura (Idempotência / Replay)
+    if (subscriptionId) {
+      const [existingShopWithSub] = await db
+        .select({ id: barbershops.id, name: barbershops.name })
+        .from(barbershops)
+        .where(eq(barbershops.stripeSubscriptionId, subscriptionId))
+        .limit(1)
+
+      if (existingShopWithSub) {
+        return NextResponse.json(
+          { error: 'Esta assinatura já foi utilizada para criar uma conta.' },
+          { status: 400 }
+        )
+      }
+    }
+
     // 3. Criar ou autenticar usuário no Supabase Auth
     const supabase = await createClient()
 
@@ -126,14 +149,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, redirect: '/dashboard' })
     }
 
-    // 5. Extrair dados da assinatura Stripe
-    const subscription = typeof session.subscription === 'object' && session.subscription !== null
-      ? session.subscription
-      : null
-    const subscriptionId = subscription?.id ?? (typeof session.subscription === 'string' ? session.subscription : null)
-    const customerId = typeof session.customer === 'string' ? session.customer : session.customer?.id
-    const priceId = subscription?.items?.data?.[0]?.price?.id ?? (process.env.STRIPE_PRICE_ID || '').trim()
-
+    // 5. Extrair datas da assinatura Stripe
     const subAny = subscription as any
     const firstItem = subscription?.items?.data?.[0] as any
     const startTimestamp = subscription?.start_date ?? subAny?.start_date
@@ -141,7 +157,7 @@ export async function POST(req: NextRequest) {
     const trialStart = subscription?.trial_start ?? subAny?.trial_start
     const trialEnd = subscription?.trial_end ?? subAny?.trial_end
 
-    // 6. Gerar slug único
+    // 6. Gerar slug único e criar barbearia + barbeiro + serviços + horários em transação atômica
     let baseSlug = nomeBarbearia
       .trim()
       .toLowerCase()
@@ -150,113 +166,112 @@ export async function POST(req: NextRequest) {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/(^-|-$)/g, '') || 'barbearia'
 
-    const [slugMatch] = await db
-      .select({ id: barbershops.id })
-      .from(barbershops)
-      .where(eq(barbershops.slug, baseSlug))
-      .limit(1)
+    const newShop = await db.transaction(async (tx) => {
+      const [slugMatch] = await tx
+        .select({ id: barbershops.id })
+        .from(barbershops)
+        .where(eq(barbershops.slug, baseSlug))
+        .limit(1)
 
-    const finalSlug = slugMatch ? `${baseSlug}-${Math.random().toString(36).substring(2, 6)}` : baseSlug
+      const finalSlug = slugMatch ? `${baseSlug}-${Math.random().toString(36).substring(2, 6)}` : baseSlug
 
-    // 7. Criar barbearia
-    const [newShop] = await db
-      .insert(barbershops)
-      .values({
-        ownerId: user.id,
-        name: nomeBarbearia.trim(),
-        slug: finalSlug,
-        logoUrl: fotoBarbearia || null,
-        phone: session.customer_details?.phone || null,
-        active: true,
-        stripeCustomerId: customerId,
-        stripeSubscriptionId: subscriptionId,
-        stripePriceId: priceId,
-        subscriptionStatus: subscription?.status ?? 'trialing',
-        subscriptionStart: startTimestamp ? new Date(startTimestamp * 1000) : new Date(),
-        subscriptionEnd: currentPeriodEnd ? new Date(currentPeriodEnd * 1000) : null,
-        trialStart: trialStart ? new Date(trialStart * 1000) : new Date(),
-        trialEnd: trialEnd ? new Date(trialEnd * 1000) : null,
-      })
-      .returning()
-
-    // 8. Criar primeiro barbeiro (o proprietário)
-    const [newBarber] = await db
-      .insert(barbers)
-      .values({
-        barbershopId: newShop.id,
-        userId: user.id,
-        name: nomeBarbeiro.trim(),
-        avatarUrl: fotoBarbeiro || null,
-        specialties: ['Corte de Cabelo', 'Barba'],
-        active: true,
-      })
-      .returning()
-
-    // 9. Criar serviços padrão para começar imediatamente
-    const starterServices = await db
-      .insert(services)
-      .values([
-        {
-          barbershopId: newShop.id,
-          name: 'Corte Social / Degradê',
-          description: 'Corte moderno com acabamento completo',
-          durationMinutes: 30,
-          price: 3500, // R$ 35,00
+      const [createdShop] = await tx
+        .insert(barbershops)
+        .values({
+          ownerId: user.id,
+          name: nomeBarbearia.trim(),
+          slug: finalSlug,
+          logoUrl: fotoBarbearia || null,
+          phone: session.customer_details?.phone || null,
           active: true,
-        },
-        {
-          barbershopId: newShop.id,
-          name: 'Barba Completa',
-          description: 'Modelagem de barba com toalha quente e navalha',
-          durationMinutes: 30,
-          price: 3000, // R$ 30,00
+          stripeCustomerId: customerId,
+          stripeSubscriptionId: subscriptionId,
+          stripePriceId: priceId,
+          subscriptionStatus: subscription?.status ?? 'trialing',
+          subscriptionStart: startTimestamp ? new Date(startTimestamp * 1000) : new Date(),
+          subscriptionEnd: currentPeriodEnd ? new Date(currentPeriodEnd * 1000) : null,
+          trialStart: trialStart ? new Date(trialStart * 1000) : new Date(),
+          trialEnd: trialEnd ? new Date(trialEnd * 1000) : null,
+        })
+        .returning()
+
+      const [newBarber] = await tx
+        .insert(barbers)
+        .values({
+          barbershopId: createdShop.id,
+          userId: user.id,
+          name: nomeBarbeiro.trim(),
+          avatarUrl: fotoBarbeiro || null,
+          specialties: ['Corte de Cabelo', 'Barba'],
           active: true,
-        },
-        {
-          barbershopId: newShop.id,
-          name: 'Combo Cabelo + Barba',
-          description: 'Corte completo e alinhamento de barba',
-          durationMinutes: 50,
-          price: 6000, // R$ 60,00
-          active: true,
-        },
-      ])
-      .returning()
+        })
+        .returning()
 
-    // 10. Vincular serviços ao barbeiro
-    if (starterServices.length > 0 && newBarber) {
-      await db.insert(barberServices).values(
-        starterServices.map((s) => ({
-          barberId: newBarber.id,
-          serviceId: s.id,
-        }))
-      )
-    }
+      const starterServices = await tx
+        .insert(services)
+        .values([
+          {
+            barbershopId: createdShop.id,
+            name: 'Corte Social / Degradê',
+            description: 'Corte moderno com acabamento completo',
+            durationMinutes: 30,
+            price: 3500, // R$ 35,00
+            active: true,
+          },
+          {
+            barbershopId: createdShop.id,
+            name: 'Barba Completa',
+            description: 'Modelagem de barba com toalha quente e navalha',
+            durationMinutes: 30,
+            price: 3000, // R$ 30,00
+            active: true,
+          },
+          {
+            barbershopId: createdShop.id,
+            name: 'Combo Cabelo + Barba',
+            description: 'Corte completo e alinhamento de barba',
+            durationMinutes: 50,
+            price: 6000, // R$ 60,00
+            active: true,
+          },
+        ])
+        .returning()
 
-    // 11. Criar horários de funcionamento padrão (Seg a Sex: 09h às 19h, Sáb: 09h às 16h)
-    if (newBarber) {
-      const defaultSchedule = [
-        { dayOfWeek: 0, active: false, opensAt: null, closesAt: null, breakStart: null, breakEnd: null },
-        { dayOfWeek: 1, active: true,  opensAt: '09:00:00', closesAt: '19:00:00', breakStart: '12:00:00', breakEnd: '13:00:00' },
-        { dayOfWeek: 2, active: true,  opensAt: '09:00:00', closesAt: '19:00:00', breakStart: '12:00:00', breakEnd: '13:00:00' },
-        { dayOfWeek: 3, active: true,  opensAt: '09:00:00', closesAt: '19:00:00', breakStart: '12:00:00', breakEnd: '13:00:00' },
-        { dayOfWeek: 4, active: true,  opensAt: '09:00:00', closesAt: '19:00:00', breakStart: '12:00:00', breakEnd: '13:00:00' },
-        { dayOfWeek: 5, active: true,  opensAt: '09:00:00', closesAt: '19:00:00', breakStart: '12:00:00', breakEnd: '13:00:00' },
-        { dayOfWeek: 6, active: true,  opensAt: '09:00:00', closesAt: '16:00:00', breakStart: null,       breakEnd: null },
-      ]
+      if (starterServices.length > 0 && newBarber) {
+        await tx.insert(barberServices).values(
+          starterServices.map((s) => ({
+            barberId: newBarber.id,
+            serviceId: s.id,
+          }))
+        )
+      }
 
-      await db.insert(workingHours).values(
-        defaultSchedule.map((s) => ({
-          barberId: newBarber.id,
-          dayOfWeek: s.dayOfWeek,
-          active: s.active,
-          opensAt: s.opensAt,
-          closesAt: s.closesAt,
-          breakStart: s.breakStart,
-          breakEnd: s.breakEnd,
-        }))
-      )
-    }
+      if (newBarber) {
+        const defaultSchedule = [
+          { dayOfWeek: 0, active: false, opensAt: null, closesAt: null, breakStart: null, breakEnd: null },
+          { dayOfWeek: 1, active: true,  opensAt: '09:00:00', closesAt: '19:00:00', breakStart: '12:00:00', breakEnd: '13:00:00' },
+          { dayOfWeek: 2, active: true,  opensAt: '09:00:00', closesAt: '19:00:00', breakStart: '12:00:00', breakEnd: '13:00:00' },
+          { dayOfWeek: 3, active: true,  opensAt: '09:00:00', closesAt: '19:00:00', breakStart: '12:00:00', breakEnd: '13:00:00' },
+          { dayOfWeek: 4, active: true,  opensAt: '09:00:00', closesAt: '19:00:00', breakStart: '12:00:00', breakEnd: '13:00:00' },
+          { dayOfWeek: 5, active: true,  opensAt: '09:00:00', closesAt: '19:00:00', breakStart: '12:00:00', breakEnd: '13:00:00' },
+          { dayOfWeek: 6, active: true,  opensAt: '09:00:00', closesAt: '16:00:00', breakStart: null,       breakEnd: null },
+        ]
+
+        await tx.insert(workingHours).values(
+          defaultSchedule.map((s) => ({
+            barberId: newBarber.id,
+            dayOfWeek: s.dayOfWeek,
+            active: s.active,
+            opensAt: s.opensAt,
+            closesAt: s.closesAt,
+            breakStart: s.breakStart,
+            breakEnd: s.breakEnd,
+          }))
+        )
+      }
+
+      return createdShop
+    })
 
     // 12. Atualizar metadados do Stripe de forma assíncrona
     if (customerId) {

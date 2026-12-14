@@ -2,6 +2,67 @@
 
 const SLOT_STEP_MINUTES = 30
 const TIMEZONE_OFFSET = '-03:00' // America/Sao_Paulo (MVP)
+const SAO_PAULO_TZ = 'America/Sao_Paulo'
+
+function getSaoPauloParts(date: Date) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: SAO_PAULO_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    weekday: 'short',
+  }).formatToParts(date)
+
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]))
+  const hour = map.hour === '24' ? '00' : map.hour
+  return {
+    year: map.year,
+    month: map.month,
+    day: map.day,
+    hour,
+    minute: map.minute,
+    weekday: map.weekday,
+  }
+}
+
+export function formatInSaoPaulo(
+  date: Date,
+  pattern: 'yyyy-MM-dd' | 'dd/MM/yyyy' | 'dd/MM' | 'HH:mm' | 'dd/MM HH:mm' | 'dd/MM - HH:mm',
+): string {
+  const { year, month, day, hour, minute } = getSaoPauloParts(date)
+  switch (pattern) {
+    case 'yyyy-MM-dd':
+      return `${year}-${month}-${day}`
+    case 'dd/MM/yyyy':
+      return `${day}/${month}/${year}`
+    case 'dd/MM':
+      return `${day}/${month}`
+    case 'HH:mm':
+      return `${hour}:${minute}`
+    case 'dd/MM HH:mm':
+      return `${day}/${month} ${hour}:${minute}`
+    case 'dd/MM - HH:mm':
+      return `${day}/${month} - ${hour}:${minute}`
+  }
+}
+
+const WEEKDAY_INDEX: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+}
+
+export function getDayOfWeekInSaoPaulo(date: Date): number {
+  const { weekday } = getSaoPauloParts(date)
+  return WEEKDAY_INDEX[weekday] ?? date.getDay()
+}
 
 export type TimeRange = { start: Date; end: Date }
 
