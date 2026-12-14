@@ -823,7 +823,7 @@ export default function HomePage() {
           <div className="flex items-center gap-8 text-sm text-muted-foreground font-medium">
             <Link href="#" className="hover:text-foreground transition-colors">Termos de Uso</Link>
             <Link href="#" className="hover:text-foreground transition-colors">Privacidade</Link>
-            <Link href="#" className="hover:text-foreground transition-colors">Contato</Link>
+            <Link href="https://wa.me/5587981329735" target="_blank" rel="noopener noreferrer" className="hover:text-foreground transition-colors">Contato</Link>
           </div>
           <p className="text-sm text-muted-foreground">
             © {new Date().getFullYear()} Trimly. Todos os direitos reservados.
